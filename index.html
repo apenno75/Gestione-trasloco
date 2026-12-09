@@ -660,8 +660,29 @@
                 <i class="fa-solid fa-magnifying-glass text-lg"></i>
                 <span class="text-[10px] font-semibold">Cerca</span>
             </button>
+            <button onclick="stampaTutto()" id="nav-stampa-tutto" class="flex flex-col items-center gap-1 text-slate-500 hover:text-lime-400 transition py-1 px-3">
+                <i class="fa-solid fa-print text-lg"></i>
+                <span class="text-[10px] font-semibold">Stampa tutto</span>
+            </button>
 			<BR><BR>
         </nav>
+
+        <div id="modal-stampa-tutto" class="hidden absolute inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-6">
+            <div class="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-sm shadow-2xl">
+                <div class="flex items-center gap-2 text-lime-400 font-bold mb-2">
+                    <i class="fa-solid fa-print"></i> Stampa tutto
+                </div>
+                <p id="modal-stampa-tutto-testo" class="text-sm text-slate-300 mb-4"></p>
+                <div class="flex flex-col gap-2">
+                    <button onclick="confermaStampaTutto(true)" class="bg-lime-400 hover:bg-lime-300 text-slate-900 font-bold py-3 rounded-xl text-sm transition active:scale-95">
+                        Sì, segna come "Stampato"
+                    </button>
+                    <button onclick="confermaStampaTutto(false)" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold py-3 rounded-xl text-sm transition active:scale-95">
+                        No, lascia "Da stampare"
+                    </button>
+                </div>
+            </div>
+        </div>
 
     </div>
 
@@ -1134,6 +1155,154 @@
 
                 apriFinestraStampa(s.id, s.partenza, s.arrivo, s.fragile, imgSrc);
             }, 150);
+        }
+
+        // --- STAMPA TUTTO: un unico file di stampa per tutte le scatole 'Da stampare' ---
+        let idScatoleInStampaTutto = [];
+
+        function escapeHtmlStampa(t) {
+            return String(t == null ? '' : t)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        // Genera il QR di una scatola e restituisce l'immagine (data URL).
+        function generaQRDataUrl(s) {
+            return new Promise((resolve) => {
+                const fragileTesto = (s.fragile === 'si') ? "SI" : "NO";
+                const testoQR = generaStringaQR(s.id, s.partenza, s.arrivo, fragileTesto, s.contenuto);
+                const holder = document.createElement('div');
+                holder.style.position = 'fixed';
+                holder.style.left = '-9999px';
+                document.body.appendChild(holder);
+
+                const prova = (livello) => {
+                    holder.innerHTML = "";
+                    new QRCode(holder, {
+                        text: testoQR, width: 220, height: 220,
+                        colorDark: "#0f172a", colorLight: "#ffffff",
+                        correctLevel: livello
+                    });
+                };
+                try {
+                    try { prova(QRCode.CorrectLevel.M); }
+                    catch (e) { prova(QRCode.CorrectLevel.L); }
+                } catch (err) {
+                    console.error("Errore generazione QR scatola " + s.id + ":", err);
+                    holder.remove();
+                    resolve(null);
+                    return;
+                }
+                setTimeout(() => {
+                    const img = holder.querySelector('img');
+                    const canvas = holder.querySelector('canvas');
+                    const src = (img && img.src) ? img.src : (canvas ? canvas.toDataURL() : null);
+                    holder.remove();
+                    resolve(src);
+                }, 150);
+            });
+        }
+
+        async function stampaTutto() {
+            const daStampare = scatole.filter(s => s.stampato !== 's');
+            if (daStampare.length === 0) {
+                alert("Non ci sono scatole da stampare: sono tutte già state stampate.");
+                return;
+            }
+
+            // Apro la finestra subito (dentro il click) per non farla bloccare dal browser
+            const printWindow = window.open('', '_blank');
+            if (!printWindow) {
+                alert("Abilita i popup nel browser per stampare.");
+                return;
+            }
+            printWindow.document.write('<p style="font-family:sans-serif;padding:20px">Preparazione etichette in corso...</p>');
+
+            const btn = document.getElementById('nav-stampa-tutto');
+            if (btn) btn.disabled = true;
+
+            const tickets = [];
+            const fallite = [];
+            for (const s of daStampare) {
+                const imgSrc = await generaQRDataUrl(s);
+                if (!imgSrc) { fallite.push(s.id); continue; }
+                tickets.push({ s, imgSrc });
+            }
+            if (btn) btn.disabled = false;
+
+            if (tickets.length === 0) {
+                printWindow.close();
+                alert("Impossibile generare i QR delle scatole da stampare.");
+                return;
+            }
+
+            const pagine = tickets.map((t, i) => `
+                <div class="page${i === tickets.length - 1 ? ' last' : ''}">
+                    <div class="ticket">
+                        <div style="font-size: 18px; font-weight: bold;">Penno-smart</div>
+                        <div class="qr-box"><img src="${t.imgSrc}" /></div>
+                        <div class="idbox">ID: ${escapeHtmlStampa(t.s.id)}</div>
+                        ${t.s.fragile === 'si' ? '<div class="alert-fragile">⚠️ FRAGILE ⚠️</div>' : ''}
+                        <div class="details">
+                            <p><strong>Da:</strong> ${escapeHtmlStampa(t.s.partenza)}</p>
+                            <p><strong>A:</strong> ${escapeHtmlStampa(t.s.arrivo)}</p>
+                        </div>
+                    </div>
+                </div>`).join('');
+
+            printWindow.document.open();
+            printWindow.document.write(`
+                <html>
+                <head>
+                    <title>Stampa QR - ${tickets.length} scatole</title>
+                    <style>
+                        @page { margin: 10mm; }
+                        * { box-sizing: border-box; }
+                        body { font-family: sans-serif; text-align: center; margin: 0; }
+                        .page { page-break-after: always; break-after: page; padding: 10px 0; }
+                        .page.last { page-break-after: auto; break-after: auto; }
+                        .ticket { border: 2px dashed #000; padding: 20px; max-width: 350px; margin: 0 auto; border-radius: 10px; page-break-inside: avoid; break-inside: avoid; }
+                        .qr-box img { width: 220px; height: 220px; margin: 10px auto; }
+                        .idbox { font-size: 20px; font-weight: bold; background: #f0f0f0; padding: 4px; border-radius: 4px; }
+                        .alert-fragile { background: #ffe6e6; color: #cc0000; font-weight: bold; padding: 6px; border-radius: 4px; margin-top: 8px; font-size: 18px; }
+                        .details { text-align: left; margin-top: 8px; border-top: 1px solid #ccc; padding-top: 8px; font-size: 18px; }
+                    </style>
+                </head>
+                <body>
+                    ${pagine}
+                    <script>window.onload = function() { setTimeout(function() { window.print(); }, 200); }<\/script>
+                </body>
+                </html>
+            `);
+            printWindow.document.close();
+
+            idScatoleInStampaTutto = tickets.map(t => t.s.id);
+            let testo = `Il file di stampa con ${tickets.length} ${tickets.length === 1 ? 'scatola' : 'scatole'} è stato aperto. ` +
+                        `Vuoi cambiare lo stato di ${tickets.length === 1 ? 'questa scatola' : 'queste scatole'} da "Da stampare" a "Stampato", oppure lasciarle come sono?`;
+            if (fallite.length) {
+                testo += `\n\nAttenzione: QR non generato per: ${fallite.join(', ')} (non incluse).`;
+            }
+            const el = document.getElementById('modal-stampa-tutto-testo');
+            el.style.whiteSpace = 'pre-line';
+            el.textContent = testo;
+            document.getElementById('modal-stampa-tutto').classList.remove('hidden');
+        }
+
+        async function confermaStampaTutto(aggiorna) {
+            document.getElementById('modal-stampa-tutto').classList.add('hidden');
+            const ids = idScatoleInStampaTutto;
+            idScatoleInStampaTutto = [];
+            if (!aggiorna) return;
+
+            for (const id of ids) {
+                const s = scatole.find(x => x.id === id);
+                if (!s) continue;
+                s.stampato = 's';
+                await salvaSuSupabase(s);
+            }
+            localStorage.setItem('scatole', JSON.stringify(scatole));
+            mostraListaScatole();
+            if (typeof filtraScatole === 'function') filtraScatole();
         }
 
         // --- GESTIONE SUPABASE CRUD & LOCAL STORAGE ---
