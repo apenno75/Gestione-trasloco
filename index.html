@@ -569,6 +569,7 @@
                     <button type="button" onclick="impostaFiltroTraslocato('tutte')" data-filtro-btn="tutte" class="flex-1 text-xs font-semibold py-1.5 rounded-lg transition bg-lime-400 text-slate-900">Tutte</button>
                     <button type="button" onclick="impostaFiltroTraslocato('da-traslocare')" data-filtro-btn="da-traslocare" class="flex-1 text-xs font-semibold py-1.5 rounded-lg transition text-slate-400 hover:text-slate-200">Da traslocare</button>
                     <button type="button" onclick="impostaFiltroTraslocato('traslocate')" data-filtro-btn="traslocate" class="flex-1 text-xs font-semibold py-1.5 rounded-lg transition text-slate-400 hover:text-slate-200">Già traslocate</button>
+                    <button type="button" onclick="impostaFiltroTraslocato('svuotate')" data-filtro-btn="svuotate" class="flex-1 text-xs font-semibold py-1.5 rounded-lg transition text-slate-400 hover:text-slate-200">Svuotate</button>
                 </div>
 
                 <div class="relative mt-2">
@@ -1598,6 +1599,8 @@
                 base = base.filter(s => s.traslocato !== 's');
             } else if (filtroTraslocato === 'traslocate') {
                 base = base.filter(s => s.traslocato === 's');
+            } else if (filtroTraslocato === 'svuotate') {
+                base = base.filter(s => s.traslocato === 's' && s.svuotata === 's');
             }
 
             aggiornaContatoreTraslocate();
