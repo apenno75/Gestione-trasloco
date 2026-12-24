@@ -804,6 +804,7 @@
                             contenuto: item.contenuto || "",
                             stampato: item.stampato || "n",
                             traslocato: item.traslocato || "n",
+                            svuotata: item.svuotata ?? scatole.find(s => s.id === item.id)?.svuotata ?? "n",
                             dataCreazione: item.data_creazione || new Date().toLocaleDateString('it-IT')
                         };
 
@@ -1357,6 +1358,7 @@
                         contenuto, 
                         stampato: scatole[idx].stampato || 'n', 
                         traslocato: scatole[idx].traslocato || 'n',
+                        svuotata: scatole[idx].svuotata || 'n',
                         dataCreazione: scatole[idx].dataCreazione || dataOggi 
                     };
                     boxObj = scatole[idx];
@@ -1366,7 +1368,7 @@
                     alert("Esiste già una scatola con questo codice!");
                     return;
                 }
-                boxObj = { id: code, partenza, arrivo, fragile, contenuto, stampato: 'n', traslocato: 'n', dataCreazione: dataOggi };
+                boxObj = { id: code, partenza, arrivo, fragile, contenuto, stampato: 'n', traslocato: 'n', svuotata: 'n', dataCreazione: dataOggi };
                 scatole.push(boxObj);
             }
 
@@ -1385,7 +1387,7 @@
         async function salvaSuSupabase(box) {
             if (!supabaseClient) return;
             try {
-                const { error } = await supabaseClient.from('scatole').upsert([{
+                const riga = {
                     id: box.id,
                     partenza: box.partenza,
                     arrivo: box.arrivo,
@@ -1393,12 +1395,24 @@
                     contenuto: box.contenuto,
                     stampato: box.stampato || 'n',
                     traslocato: box.traslocato || 'n',
+                    svuotata: box.svuotata || 'n',
                     data_creazione: box.dataCreazione
-                }], { onConflict: 'id' });
+                };
+                const invia = () => supabaseClient.from('scatole').upsert([riga], { onConflict: 'id' });
+                let { error } = await invia();
+
+                // Colonna "svuotata" non ancora creata: salva comunque il resto
+                const mancaColonna = error && /svuotata/.test(error.message || '');
+                if (mancaColonna) {
+                    delete riga.svuotata;
+                    ({ error } = await invia());
+                }
 
                 if (error) {
                     console.error("Errore salvataggio Supabase:", formattaErroreSupabase(error));
                     mostraBannerSync("Salvataggio online fallito: " + formattaErroreSupabase(error), "errore");
+                } else if (mancaColonna) {
+                    mostraBannerSync("Salvata online senza \"Svuotata\": manca la colonna su Supabase", "errore");
                 } else {
                     mostraBannerSync("Scatola sincronizzata online", "ok");
                 }
@@ -1476,9 +1490,41 @@
             if (!s) return;
 
             s.traslocato = checked ? 's' : 'n';
+            // Una scatola non traslocata non può risultare svuotata
+            if (!checked) s.svuotata = 'n';
             localStorage.setItem('scatole', JSON.stringify(scatole));
             mostraListaScatole();
+            eseguiRicercaGlobale();
             await salvaSuSupabase(s);
+        }
+
+        // "Svuotata" si può attivare solo se la scatola è già stata traslocata
+        async function toggleSvuotata(id, checked) {
+            const s = scatole.find(x => x.id === id);
+            if (!s || s.traslocato !== 's') return;
+
+            s.svuotata = checked ? 's' : 'n';
+            localStorage.setItem('scatole', JSON.stringify(scatole));
+            mostraListaScatole();
+            eseguiRicercaGlobale();
+            await salvaSuSupabase(s);
+        }
+
+        // Riga con le due caselle di stato, usata da inventario e ricerca
+        function caselleStato(s) {
+            const traslocata = s.traslocato === 's';
+            const svuotata = traslocata && s.svuotata === 's';
+            return `
+                <div class="flex gap-5 flex-wrap text-xs font-semibold text-slate-200">
+                    <label class="flex items-center gap-2 py-1 cursor-pointer">
+                        <input type="checkbox" onchange="toggleTraslocato('${s.id}', this.checked)" ${traslocata ? 'checked' : ''} class="w-4 h-4 accent-lime-400 cursor-pointer">
+                        Traslocata
+                    </label>
+                    <label class="flex items-center gap-2 py-1 ${traslocata ? 'cursor-pointer' : 'opacity-40 cursor-not-allowed'}" title="${traslocata ? '' : 'Prima segna la scatola come traslocata'}">
+                        <input type="checkbox" onchange="toggleSvuotata('${s.id}', this.checked)" ${svuotata ? 'checked' : ''} ${traslocata ? '' : 'disabled'} class="w-4 h-4 accent-lime-400">
+                        Svuotata
+                    </label>
+                </div>`;
         }
 
         // (con un semplice ordine alfabetico "27" verrebbe prima di "9").
@@ -1585,9 +1631,6 @@
                                 </p>
                             </div>
                             <div class="flex gap-1.5 items-center">
-                                <label class="p-2 bg-slate-700/60 hover:bg-slate-700 rounded-lg transition flex items-center justify-center cursor-pointer" title="Traslocata">
-                                    <input type="checkbox" onchange="toggleTraslocato('${s.id}', this.checked)" ${s.traslocato === 's' ? 'checked' : ''} class="w-4 h-4 accent-lime-400 cursor-pointer">
-                                </label>
                                 <button onclick="stampaQRScatola('${s.id}')" class="p-2 bg-lime-400/10 hover:bg-lime-400/20 text-lime-400 rounded-lg transition" title="Stampa QR"><i class="fa-solid fa-print text-xs"></i></button>
                                 <button onclick="caricaScatolaPerModifica('${s.id}')" class="p-2 bg-slate-700/60 hover:bg-slate-700 text-slate-200 rounded-lg transition"><i class="fa-solid fa-pen-to-square text-xs"></i></button>
                                 <button onclick="eliminaScatola('${s.id}')" class="p-2 bg-red-950/40 hover:bg-red-900 text-red-400 rounded-lg transition"><i class="fa-solid fa-trash-can text-xs"></i></button>
@@ -1596,6 +1639,7 @@
                         <div class="bg-slate-900/40 p-2 rounded-lg border border-slate-800/80">
                             <p class="text-xs text-slate-300 italic line-clamp-2">${s.contenuto || 'Nessun dettaglio'}</p>
                         </div>
+                        ${caselleStato(s)}
                     </div>`;
             });
         }
@@ -1652,9 +1696,6 @@
                                 </p>
                             </div>
                             <div class="flex gap-1.5 items-center">
-                                <label class="p-2 bg-slate-700/60 hover:bg-slate-700 rounded-lg transition flex items-center justify-center cursor-pointer" title="Traslocata">
-                                    <input type="checkbox" onchange="toggleTraslocato('${s.id}', this.checked)" ${s.traslocato === 's' ? 'checked' : ''} class="w-4 h-4 accent-lime-400 cursor-pointer">
-                                </label>
                                 <button onclick="stampaQRScatola('${s.id}')" class="p-2 bg-lime-400/10 hover:bg-lime-400/20 text-lime-400 rounded-lg transition" title="Stampa QR"><i class="fa-solid fa-print text-xs"></i></button>
                                 <button onclick="caricaScatolaPerModifica('${s.id}')" class="p-2 bg-slate-700/60 hover:bg-slate-700 text-slate-200 rounded-lg transition"><i class="fa-solid fa-pen-to-square text-xs"></i></button>
                                 <button onclick="eliminaScatola('${s.id}')" class="p-2 bg-red-950/40 hover:bg-red-900 text-red-400 rounded-lg transition"><i class="fa-solid fa-trash-can text-xs"></i></button>
@@ -1663,6 +1704,7 @@
                         <div class="bg-slate-900/40 p-2 rounded-lg border border-slate-800/80">
                             <p class="text-xs text-slate-300 italic line-clamp-2">${s.contenuto || 'Nessun dettaglio'}</p>
                         </div>
+                        ${caselleStato(s)}
                     </div>`;
             });
         }
